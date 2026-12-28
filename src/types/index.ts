@@ -209,6 +209,8 @@ export interface Student {
   paidFee?: number;
   paymentStatus?: string;
   paymentMethod?: string;
+  feeDueDate?: string;
+  nextInstallmentAmount?: number;
   paymentHistory?: {
     id: string;
     amount: number;

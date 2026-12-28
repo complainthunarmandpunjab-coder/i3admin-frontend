@@ -193,6 +193,8 @@ const mapStudent = (raw: any): Student => ({
   paidFee: raw.paidFee,
   paymentStatus: raw.paymentStatus,
   paymentMethod: raw.paymentMethod,
+  feeDueDate: raw.feeDueDate || '',
+  nextInstallmentAmount: raw.nextInstallmentAmount || 0,
   paymentHistory: raw.paymentHistory || []
 });
 
@@ -698,7 +700,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       totalFee: (studentData as any).totalFee,
       paidFee: (studentData as any).paidFee,
       paymentStatus: (studentData as any).paymentStatus,
-      paymentMethod: (studentData as any).paymentMethod
+      paymentMethod: (studentData as any).paymentMethod,
+      feeDueDate: (studentData as any).feeDueDate,
+      nextInstallmentAmount: (studentData as any).nextInstallmentAmount,
+      paymentHistory: (studentData as any).paymentHistory
     });
     if (response) {
       const updated = mapStudent(response);
@@ -1144,7 +1149,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateProfile: async (data) => {
-    const res: any = await apiClient.patch('/auth/profile', data);
+    let res: any;
+    try {
+      res = await apiClient.post('/auth/profile', data);
+    } catch {
+      res = await apiClient.patch('/auth/profile', data);
+    }
     const updatedUser = res?.user || res?.data?.user || res;
     if (updatedUser) {
       set((state: any) => {

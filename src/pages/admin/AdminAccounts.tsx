@@ -55,7 +55,7 @@ import { apiClient } from '../../services/apiClient';
 import { CashbookAndPnLPanel, UnivCommissionsAndRefundsTab, exportToCsv } from '../../components/finance/EnterpriseFinanceModules';
 
 export const AdminAccounts: React.FC = () => {
-  const { students, staffList, applications, updateStudent, deleteRecord, currentUser, activities, role } = useAppStore();
+  const { students, staffList, updateStudent, deleteRecord, currentUser, activities, role } = useAppStore();
   const isSuperAdmin = role === 'super_admin' || currentUser?.role?.toLowerCase() === 'super_admin';
   const isAccountant =
     isSuperAdmin ||
@@ -65,6 +65,7 @@ export const AdminAccounts: React.FC = () => {
 
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [isFeeModalOpen, setIsFeeModalOpen] = useState(false);
+  const [isFeeSubmitting, setIsFeeSubmitting] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
 
   const [feeForm, setFeeForm] = useState({
@@ -73,8 +74,8 @@ export const AdminAccounts: React.FC = () => {
     paymentStatus: 'PENDING',
     paymentMethod: 'ONLINE',
     recentInstallment: 0,
+    nextInstallmentAmount: 0,
     remarks: '',
-    selectedApplicationId: '',
     depositAccount: 'Meezan Bank - Current A/C (0201010892)',
     dueDate: ''
   });
@@ -331,17 +332,6 @@ export const AdminAccounts: React.FC = () => {
   const [expenseSearch, setExpenseSearch] = useState('');
   const [consultantSearch, setConsultantSearch] = useState('');
 
-  // Helper to find all applications belonging to the selected student
-  const getStudentApplications = (student: Student | null) => {
-    if (!student) return [];
-    return applications.filter(app => {
-      const matchId = app.studentId === student.id || (app as any).studentId?._id === student.id;
-      const matchName = app.studentName && student.name && app.studentName.trim().toLowerCase() === student.name.trim().toLowerCase();
-      const matchEmail = (app as any).studentEmail && student.email && (app as any).studentEmail.trim().toLowerCase() === student.email.trim().toLowerCase();
-      return matchId || matchName || matchEmail;
-    });
-  };
-
   const handleOpenFeeModal = (student: Student) => {
     setSelectedStudent(student);
     const total = (student as any).totalFee ?? 0;
@@ -349,17 +339,14 @@ export const AdminAccounts: React.FC = () => {
     const status = (student as any).paymentStatus || (total > 0 && paid >= total ? 'PAID' : paid > 0 ? 'PARTIAL' : 'PENDING');
     const method = (student as any).paymentMethod || 'ONLINE';
 
-    const studentApps = getStudentApplications(student);
-    const defaultAppId = studentApps.length > 0 ? (studentApps[0].applicationId || studentApps[0].id) : '';
-
     setFeeForm({
       totalFee: total,
       paidFee: paid,
       paymentStatus: status,
       paymentMethod: method,
       recentInstallment: 0,
+      nextInstallmentAmount: Number((student as any).nextInstallmentAmount || 0),
       remarks: '',
-      selectedApplicationId: defaultAppId,
       depositAccount: 'Meezan Bank - Current A/C (0201010892)',
       dueDate: (student as any).feeDueDate || ''
     });
@@ -373,7 +360,8 @@ export const AdminAccounts: React.FC = () => {
 
   const handleFeeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedStudent) {
+    if (selectedStudent && !isFeeSubmitting) {
+      setIsFeeSubmitting(true);
       const newPaid = feeForm.recentInstallment > 0
         ? Number(feeForm.paidFee) + Number(feeForm.recentInstallment)
         : Number(feeForm.paidFee);
@@ -381,11 +369,6 @@ export const AdminAccounts: React.FC = () => {
       const computedStatus = newPaid >= feeForm.totalFee ? 'PAID' : newPaid > 0 ? 'PARTIAL' : 'PENDING';
 
       const existingHistory = (selectedStudent as any).paymentHistory || [];
-
-      // Find matched application if selected
-      const studentApps = getStudentApplications(selectedStudent);
-      const matchedApp = studentApps.find(a => (a.applicationId || a.id) === feeForm.selectedApplicationId || a.id === feeForm.selectedApplicationId);
-
       const roleBadge = (currentUser?.role || 'admin').toUpperCase();
       const recorderName = `${currentUser?.name || 'Accounts Desk'} (${roleBadge})`;
 
@@ -398,10 +381,7 @@ export const AdminAccounts: React.FC = () => {
         recordedBy: recorderName,
         accountName: feeForm.depositAccount,
         dueDate: feeForm.dueDate || undefined,
-        remarks: feeForm.remarks || (matchedApp ? `Fee for ${matchedApp.applicationId || matchedApp.id} - ${matchedApp.universityName}` : 'Consultancy installment deposit'),
-        applicationId: matchedApp ? (matchedApp.applicationId || matchedApp.id) : (feeForm.selectedApplicationId || undefined),
-        universityName: matchedApp?.universityName || undefined,
-        programName: matchedApp?.programName || undefined
+        remarks: feeForm.remarks || 'Consultancy installment deposit'
       }] : [];
 
       try {
@@ -411,6 +391,7 @@ export const AdminAccounts: React.FC = () => {
           paymentStatus: computedStatus,
           paymentMethod: feeForm.paymentMethod,
           feeDueDate: feeForm.dueDate,
+          nextInstallmentAmount: Number(feeForm.nextInstallmentAmount || 0),
           paymentHistory: [...newHistoryEntry, ...existingHistory]
         } as any);
 
@@ -424,11 +405,14 @@ export const AdminAccounts: React.FC = () => {
           paymentStatus: computedStatus,
           paymentMethod: feeForm.paymentMethod,
           feeDueDate: feeForm.dueDate,
+          nextInstallmentAmount: Number(feeForm.nextInstallmentAmount || 0),
           paymentHistory: [...newHistoryEntry, ...existingHistory]
         };
         setSelectedStudent(updated as any);
       } catch (err: any) {
         alert(`Failed to update fee record: ${err.message || 'Error'}`);
+      } finally {
+        setIsFeeSubmitting(false);
       }
     }
   };
@@ -2040,13 +2024,23 @@ export const AdminAccounts: React.FC = () => {
           <form onSubmit={handleFeeSubmit} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Total Consultancy Package (PKR) *</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Total Consultancy Package (PKR) *
+                  {Number((selectedStudent as any).totalFee || 0) > 0 && (
+                    <span className="ml-1.5 text-[10px] font-medium text-slate-400">(Set Once)</span>
+                  )}
+                </label>
                 <input
                   type="number"
                   required
+                  readOnly={Number((selectedStudent as any).totalFee || 0) > 0}
                   value={feeForm.totalFee}
                   onChange={(e) => setFeeForm({ ...feeForm, totalFee: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className={`w-full px-3 py-2 border rounded-xl focus:outline-none ${
+                    Number((selectedStudent as any).totalFee || 0) > 0
+                      ? 'bg-slate-100 text-slate-600 font-semibold cursor-not-allowed'
+                      : 'focus:ring-2 focus:ring-indigo-500'
+                  }`}
                 />
               </div>
 
@@ -2054,9 +2048,10 @@ export const AdminAccounts: React.FC = () => {
                 <label className="block font-semibold text-slate-700 mb-1">Already Paid Amount (PKR)</label>
                 <input
                   type="number"
+                  readOnly
                   value={feeForm.paidFee}
-                  onChange={(e) => setFeeForm({ ...feeForm, paidFee: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 border rounded-xl bg-slate-100 text-slate-600 font-semibold cursor-not-allowed focus:outline-none"
+                  title="Previously recorded paid total. Enter new payment below."
                 />
               </div>
             </div>
@@ -2066,30 +2061,6 @@ export const AdminAccounts: React.FC = () => {
               <span className="font-bold text-emerald-900 flex items-center gap-1.5 text-xs">
                 <Plus className="w-4 h-4 text-emerald-600" /> Record New Payment Installment
               </span>
-
-              {/* Application Selection Dropdown */}
-              <div>
-                <label className="block font-bold text-emerald-900 text-[11px] mb-1">
-                  Select Application / Purpose *
-                </label>
-                <select
-                  value={feeForm.selectedApplicationId}
-                  onChange={(e) => setFeeForm({ ...feeForm, selectedApplicationId: e.target.value })}
-                  className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl font-medium text-slate-800 text-xs shadow-2xs"
-                >
-                  <option value="">General Consultancy / Package Fee (All Applications)</option>
-                  {getStudentApplications(selectedStudent).map((app) => (
-                    <option key={app.id} value={app.applicationId || app.id}>
-                      🎯 {app.applicationId || app.id} — {app.universityName} ({app.programName})
-                    </option>
-                  ))}
-                </select>
-                {getStudentApplications(selectedStudent).length === 0 && (
-                  <span className="text-[10px] text-slate-400 mt-0.5 block italic">
-                    Note: No separate course applications logged for this student yet. Fee is recorded under general package.
-                  </span>
-                )}
-              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -2117,23 +2088,36 @@ export const AdminAccounts: React.FC = () => {
                 </div>
               </div>
 
-              {/* Deposit Bank Account & Due Date */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Deposit Bank Account */}
+              <div>
+                <label className="block font-medium text-emerald-800 text-[11px] mb-1">Deposit Into Account / Vault</label>
+                <select
+                  value={feeForm.depositAccount}
+                  onChange={(e) => setFeeForm({ ...feeForm, depositAccount: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-medium"
+                >
+                  <option value="Meezan Bank - Current A/C (0201010892)">Meezan Bank - Current A/C (0201010892)</option>
+                  <option value="HBL - Corporate A/C (1094790123)">HBL - Corporate A/C (1094790123)</option>
+                  <option value="Bank Alfalah - Business A/C (55210984)">Bank Alfalah - Business A/C (55210984)</option>
+                  <option value="Office Petty Cash Drawer">Office Petty Cash (Cash in Hand)</option>
+                </select>
+              </div>
+
+              {/* Next Scheduled Installment (2 Inputs: Payment + Due Date) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="block font-medium text-emerald-800 text-[11px] mb-1">Deposit Into Account / Vault</label>
-                  <select
-                    value={feeForm.depositAccount}
-                    onChange={(e) => setFeeForm({ ...feeForm, depositAccount: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-medium"
-                  >
-                    <option value="Meezan Bank - Current A/C (0201010892)">Meezan Bank - Current A/C (0201010892)</option>
-                    <option value="HBL - Corporate A/C (1094790123)">HBL - Corporate A/C (1094790123)</option>
-                    <option value="Bank Alfalah - Business A/C (55210984)">Bank Alfalah - Business A/C (55210984)</option>
-                    <option value="Office Petty Cash Drawer">Office Petty Cash (Cash in Hand)</option>
-                  </select>
+                  <label className="block font-medium text-emerald-800 text-[11px] mb-1">Next Installment Amount (PKR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 30000"
+                    value={feeForm.nextInstallmentAmount || ''}
+                    onChange={(e) => setFeeForm({ ...feeForm, nextInstallmentAmount: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-semibold text-slate-800"
+                  />
                 </div>
                 <div>
-                  <label className="block font-medium text-emerald-800 text-[11px] mb-1">Next Installment Due Date (Optional)</label>
+                  <label className="block font-medium text-emerald-800 text-[11px] mb-1">Next Installment Due Date</label>
                   <input
                     type="date"
                     value={feeForm.dueDate}
@@ -2184,7 +2168,7 @@ export const AdminAccounts: React.FC = () => {
                 <Button type="button" variant="outline" onClick={() => setIsFeeModalOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit">Save & Update Ledger</Button>
+                <Button type="submit" isLoading={isFeeSubmitting}>Save & Update Ledger</Button>
               </div>
             </div>
           </form>
